@@ -188,8 +188,7 @@ func ValidationError(c fiber.Ctx, message string, err error) error {
 // FromValidateError maps validation errors to a unified response:
 // structured field errors use 422 with Errors populated; otherwise ValidationError fallback.
 func FromValidateError(c fiber.Ctx, err error) error {
-	var errs validator.ValidationErrors
-	if errors.As(err, &errs) {
+	if errs, ok := errors.AsType[validator.ValidationErrors](err); ok {
 		log.Warn("validation error",
 			"error", errs.Error(),
 		)
