@@ -110,7 +110,8 @@ func (h *CommentHandler) DeleteComment(c fiber.Ctx) error {
 		return response.Unauthorized(c, "User not authenticated")
 	}
 
-	// Super admins may delete any comment for moderation purposes.
+	// Besides the author and the post owner, super admins may delete any
+	// comment for moderation purposes.
 	isAdmin := isSuperAdmin(c.Context(), h.userService, userID)
 
 	if err := h.commentService.DeleteComment(c.Context(), postID, commentID, userID, isAdmin); err != nil {

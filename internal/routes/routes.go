@@ -15,6 +15,7 @@ type Routes struct {
 	userHandler             *handler.UserHandler
 	postHandler             *handler.PostHandler
 	authHandler             *handler.AuthHandler
+	webAuthHandler          *handler.WebAuthHandler
 	authMiddleware          *middleware.AuthMiddleware
 	tagHandler              *handler.TagHandler
 	commentHandler          *handler.CommentHandler
@@ -42,6 +43,7 @@ func NewRoutes(
 	userHandler *handler.UserHandler,
 	postHandler *handler.PostHandler,
 	authHandler *handler.AuthHandler,
+	webAuthHandler *handler.WebAuthHandler,
 	authMiddleware *middleware.AuthMiddleware,
 	tagHandler *handler.TagHandler,
 	commentHandler *handler.CommentHandler,
@@ -68,6 +70,7 @@ func NewRoutes(
 		userHandler:             userHandler,
 		postHandler:             postHandler,
 		authHandler:             authHandler,
+		webAuthHandler:          webAuthHandler,
 		authMiddleware:          authMiddleware,
 		tagHandler:              tagHandler,
 		commentHandler:          commentHandler,

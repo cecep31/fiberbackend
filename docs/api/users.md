@@ -81,8 +81,10 @@ Public profile shape of `UserResponse`. Omits `email`, `is_super_admin`, `delete
 | `limit` | number | 10 | Max 100 |
 | `offset` | number | 0 | |
 | `deleted` | string | *(empty)* | Soft-delete filter: `false` or empty = active users only; `true` = deleted users only; `all` = all users |
+| `role` | string | *(empty)* | `admin` = super admins only; `user` = everyone else; `all` or empty = both |
+| `search` | string | *(empty)* | Case-insensitive substring of username, email, first or last name; trimmed, max 200 characters |
 
-Any `deleted` value other than `true`, `false`, `all`, or empty returns **400 Bad Request**.
+Any other `deleted` or `role` value, or a `search` that is too long, returns **400 Bad Request**.
 
 **Success - 200** - `data`: `UserResponse[]` (`[]` for an empty page, never `null`), `meta`: pagination.
 

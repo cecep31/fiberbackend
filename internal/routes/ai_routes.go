@@ -13,5 +13,6 @@ func (r *Routes) setupAIRoutes(api fiber.Router) {
 
 	ai := api.Group("/ai")
 	// Super admins only for now (rollout); privileges are read from the DB.
+	ai.Get("/models", r.authMiddleware.Auth(), r.authMiddleware.AuthAdmin(), r.aiHandler.ListModels)
 	ai.Post("/generate-article", r.authMiddleware.Auth(), r.authMiddleware.AuthAdmin(), generateArticleRateLimit, r.aiHandler.GenerateArticle)
 }

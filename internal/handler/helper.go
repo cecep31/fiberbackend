@@ -157,11 +157,13 @@ func respondError(c fiber.Ctx, message string, err error) error {
 	case errors.Is(err, apperrors.ErrContentSpamRejected):
 		return respondSpamRejected(c, "Content rejected by anti-spam policy", "text", err)
 	case errors.Is(err, apperrors.ErrUserExists),
-		errors.Is(err, apperrors.ErrAlreadyFollowing):
+		errors.Is(err, apperrors.ErrAlreadyFollowing),
+		errors.Is(err, apperrors.ErrCommentNoPendingReports):
 		return response.Conflict(c, message, err.Error())
 	case errors.Is(err, apperrors.ErrCannotFollowSelf),
 		errors.Is(err, apperrors.ErrNotFollowing),
 		errors.Is(err, apperrors.ErrEmptyPostID),
+		errors.Is(err, apperrors.ErrCannotReportOwnComment),
 		errors.Is(err, apperrors.ErrDateRangeTooLarge):
 		return response.BadRequest(c, message, err)
 	default:

@@ -131,6 +131,21 @@ func ServiceUnavailable(c fiber.Ctx, message string) error {
 	})
 }
 
+// BadGateway sends a 502 response for a failed upstream call. Like
+// InternalServerError it logs err server-side only and never sends it.
+func BadGateway(c fiber.Ctx, message string, err error) error {
+	log.Error("bad gateway",
+		"message", message,
+		"error", err,
+	)
+
+	return c.Status(http.StatusBadGateway).JSON(APIResponse{
+		Success: false,
+		Message: message,
+		Error:   http.StatusText(http.StatusBadGateway),
+	})
+}
+
 // NotFound sends a not found error response
 func NotFound(c fiber.Ctx, message string, err error) error {
 	errorMsg := "Resource not found"

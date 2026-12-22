@@ -2,6 +2,9 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"time"
+
 	"fiberbackend/internal/dto"
 	"fiberbackend/internal/model"
 
@@ -9,10 +12,15 @@ import (
 )
 
 type PostViewRepository interface {
+	// CreateView stores a view. A second view by the same logged-in user is a
+	// no-op.
 	CreateView(ctx context.Context, view *model.PostView) error
 	GetViewsByPostID(ctx context.Context, postID string, limit, offset int) ([]*model.PostView, int64, error)
 	GetViewStats(ctx context.Context, postID string) (*dto.PostViewStats, error)
 	HasUserViewedPost(ctx context.Context, postID, userID string) (bool, error)
+	// HasAnonymousViewedSince reports whether an anonymous visitor with this
+	// IP + User-Agent viewed the post after since.
+	HasAnonymousViewedSince(ctx context.Context, postID, ipAddress, userAgent string, since time.Time) (bool, error)
 	GetViewByUserAndPost(ctx context.Context, postID, userID string) (*model.PostView, error)
 	GetViewTrendByAuthor(ctx context.Context, userID, startDate, endDate string) ([]struct {
 		Date  string
@@ -30,7 +38,13 @@ func NewPostViewRepository(db *gorm.DB) PostViewRepository {
 }
 
 func (r *postViewRepository) CreateView(ctx context.Context, view *model.PostView) error {
-	return r.db.WithContext(ctx).Create(view).Error
+	err := r.db.WithContext(ctx).Create(view).Error
+	// Unique (post_id, user_id) for logged-in viewers: a concurrent request
+	// already recorded this view.
+	if view.UserID != nil && errors.Is(err, gorm.ErrDuplicatedKey) {
+		return nil
+	}
+	return err
 }
 
 func (r *postViewRepository) GetViewsByPostID(ctx context.Context, postID string, limit, offset int) ([]*model.PostView, int64, error) {
@@ -61,11 +75,13 @@ func (r *postViewRepository) GetViewStats(ctx context.Context, postID string) (*
 		return nil, err
 	}
 
-	// Unique views (distinct user_id where user_id is not null)
+	// Unique views: one viewer per user, or per anonymous IP + User-Agent
+	// (the identity RecordView deduplicates anonymous visitors on).
 	if err := r.db.WithContext(ctx).Model(&model.PostView{}).
-		Where("post_id = ? AND user_id IS NOT NULL", postID).
-		Distinct("user_id").
-		Count(&stats.UniqueViews).Error; err != nil {
+		Select(`COUNT(DISTINCT COALESCE(user_id::text,
+			'anon:' || COALESCE(ip_address, '') || '|' || COALESCE(user_agent, '')))`).
+		Where("post_id = ?", postID).
+		Scan(&stats.UniqueViews).Error; err != nil {
 		return nil, err
 	}
 
@@ -90,6 +106,16 @@ func (r *postViewRepository) HasUserViewedPost(ctx context.Context, postID, user
 	var count int64
 	err := r.db.WithContext(ctx).Model(&model.PostView{}).
 		Where("post_id = ? AND user_id = ?", postID, userID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+func (r *postViewRepository) HasAnonymousViewedSince(ctx context.Context, postID, ipAddress, userAgent string, since time.Time) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Model(&model.PostView{}).
+		Where("post_id = ? AND user_id IS NULL AND ip_address = ? AND user_agent = ? AND created_at > ?",
+			postID, ipAddress, userAgent, since).
+		Limit(1).
 		Count(&count).Error
 	return count > 0, err
 }

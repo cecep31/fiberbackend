@@ -121,6 +121,8 @@ Paginated published posts for a user or tag name.
 
 **Query:** `limit`, `offset`. **Auth required.**
 
+`/me` also accepts `search`, `published` and `hidden` (`true` = only posts hidden by a moderator, `false` = without them; anything else includes both).
+
 ### GET / PUT / DELETE `/api/posts/me/:id`
 
 Read, update, or delete a post owned by the logged-in user. **Auth required.**
@@ -257,6 +259,12 @@ Delete a post by ID. **Super admin auth required.**
 | POST | `/:id/comments` | Bearer |
 | PUT | `/:id/comments/:comment_id` | Bearer |
 | DELETE | `/:id/comments/:comment_id` | Bearer |
+| PATCH | `/:id/comments/:comment_id/status` | Bearer (post owner or super admin) |
+| POST | `/:id/comments/:comment_id/reports` | Bearer (10 / hour) |
+| GET | `/:id/comments/:comment_id/reports` | Bearer (post owner or super admin) |
+| PATCH | `/:id/comments/:comment_id/reports` | Bearer (post owner or super admin) |
+| GET | `/me/comments` | Bearer |
+| GET | `/me/comments/counts` | Bearer |
 
 ### `CommentResponse`
 
@@ -282,7 +290,28 @@ POST and PUT accept the same body:
 
 ### PUT / DELETE `/api/posts/:id/comments/:comment_id`
 
-Both `:id` and `:comment_id` must be UUIDs (400 `Invalid post ID` / `Invalid comment ID`). The comment must belong to post `:id`; otherwise 404 `Comment not found` (checked before ownership). Editing is owner-only (403); deleting is owner or super admin.
+Both `:id` and `:comment_id` must be UUIDs (400 `Invalid post ID` / `Invalid comment ID`). The comment must belong to post `:id`; otherwise 404 `Comment not found` (checked before ownership). Editing is owner-only (403); deleting is for the author, the post's owner or a super admin.
+
+### Comment moderation
+
+A comment is `visible`, `hidden` or `spam`; public listings return only `visible` comments.
+
+- **PATCH `.../status`** - body `{ "status": "visible" | "hidden" | "spam" }`. `data`: `ManagedComment`. Hiding, marking as spam or deleting also settles the comment's pending reports as `reviewed`.
+- **POST `.../reports`** - body as in [Report request](#report-request). Always **201** `"Report submitted"`, also for a repeat report. **400** for your own comment, **404** for a comment that is not visible.
+- **GET `.../reports`** - `data`: `{ id, comment_id, reason, details, status, created_at, reviewed_at }[]`. The reporter is never disclosed.
+- **PATCH `.../reports`** - body `{ "status": "reviewed" | "dismissed" }` settles every pending report. `data`: `{ comment_id, status, resolved }`. **409** when none is pending.
+
+### GET `/api/posts/me/comments`
+
+Comments on the caller's posts, in every status, newest first.
+
+**Query:** `post_id` (UUID), `status` (`all`, `visible`, `hidden`, `spam`, `reported`), `search` (max 200 characters), `limit` (default 20), `offset`. Invalid values return **422**.
+
+**Success - 200** - `data`: `ManagedComment[]`, `meta`: pagination. `ManagedComment` is `CommentResponse` plus `status`, `moderated_at`, `post` (`id`, `title`, `slug`) and `reports` (`{ "pending": number, "reasons": string[] }`).
+
+### GET `/api/posts/me/comments/counts`
+
+Takes the same `post_id` and `search`. `data`: `{ all, visible, hidden, spam, reported }`; `reported` overlaps the statuses.
 
 ---
 
@@ -290,14 +319,14 @@ Both `:id` and `:comment_id` must be UUIDs (400 `Invalid post ID` / `Invalid com
 
 | Method | Path | Auth |
 |--------|------|------|
-| POST | `/:id/view` | Bearer |
+| POST | `/:id/view` | Optional (60 / minute) |
 | GET | `/:id/views` | Bearer |
 | GET | `/:id/view-stats` | No |
 | GET | `/:id/viewed` | Bearer |
 
 ### POST `/api/posts/:id/view`
 
-Record a view for the logged-in user. `:id` must be a UUID (400 `Invalid post ID`); a missing or hidden post returns 404.
+Record a view, logged in or anonymous; a missing or invalid token counts as anonymous. A user counts once per post, an anonymous visitor (IP + User-Agent) once per post per 24 hours. Repeat views and automated clients (crawlers, CLI tools, no User-Agent) get 200 but are not stored. `:id` must be a UUID (400 `Invalid post ID`); a missing or hidden post returns 404.
 
 ### GET `/api/posts/:id/view-stats`
 
@@ -377,6 +406,7 @@ Post reporting and admin moderation. Reports are user-facing; moderation actions
 | POST | `/api/posts/:id/moderation` | Admin | Hide / unhide / dismiss a report |
 | GET | `/api/posts/:id/moderation` | Admin | Moderation action history for a post |
 | GET | `/api/posts/reports` | Admin | Reported posts (grouped, with counts) |
+| GET | `/api/posts/reports/stats` | Admin | Moderation queue totals |
 
 ### Report request
 
@@ -389,6 +419,10 @@ Post reporting and admin moderation. Reports are user-facing; moderation actions
 ### Reported post (`GET /api/posts/reports` item)
 
 `post_id`, `post_title`, `post_slug`, `author_username`, `hidden_at`, `report_count`, `top_reason`, `last_reported_at`.
+
+### Report stats (`GET /api/posts/reports/stats`)
+
+`pending`, `resolved`, `dismissed` (distinct posts), `hidden_posts`, `avg_response_hours` (mean over actions in the last 30 days; `null` without any).
 
 ### Moderation action
 

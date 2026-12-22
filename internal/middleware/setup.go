@@ -7,7 +7,6 @@ import (
 	"fiberbackend/pkg/applog"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/cors"
 )
 
 var httpLog = applog.Component("http")
@@ -21,6 +20,7 @@ var httpLog = applog.Component("http")
 //  3. CORS: answers preflight requests before they reach the rate limiter, and
 //     sets CORS headers before inner middleware can reject the request, so
 //     browsers can read 413/429 error bodies instead of reporting a CORS error.
+//     Credentials are allowed only for the frontend on /api/auth/web/*.
 //  4. Secure headers, rate limit.
 //
 // Body limit (10 MB) is enforced via fasthttp.MaxRequestBodySize in the
@@ -54,7 +54,11 @@ func InitMiddleware(app *fiber.App, config *config.Config) {
 
 	app.Use(RecoverWithLog())
 
-	app.Use(cors.New(cors.Config{AllowOrigins: config.HTTP.AllowOrigins}))
+	frontendOrigin := FrontendOrigin(config.Frontend.URL)
+	if frontendOrigin == "" {
+		httpLog.Warn("FRONTEND_URL is not a valid URL, web login is disabled", "url", config.Frontend.URL)
+	}
+	app.Use(corsMiddleware(config.HTTP.AllowOrigins, frontendOrigin))
 
 	// Add security headers (same set and values as echobackend)
 	app.Use(SecureHeaders())

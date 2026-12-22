@@ -54,8 +54,9 @@ type HTTPConfig struct {
 	// RateLimitWindow, when > 0, sets how long an idle visitor is remembered by
 	// the global limiter (default 3 minutes). It is not a counting window.
 	RateLimitWindow time.Duration
-	// TrustProxy, when true, extracts client IP from X-Forwarded-For (walked
-	// right-to-left past trusted proxy hops). Use only behind a reverse proxy.
+	// TrustProxy, when true (default), extracts client IP from X-Forwarded-For.
+	// Only hops from loopback/private/link-local/CGNAT peers are trusted, so a
+	// directly exposed server still ignores a client-set header.
 	TrustProxy bool
 	// AllowOrigins is the parsed CORS allow-list (always non-empty; defaults to ["*"]).
 	AllowOrigins []string
@@ -164,10 +165,11 @@ type EmailConfig struct {
 
 // MarketDataConfig contains API keys for external financial data providers.
 type MarketDataConfig struct {
-	// RapidAPIKey is the X-RapidAPI-Key used for RapidAPI providers (IDX calendar, YH Finance quotes).
-	// Required to fetch IDX dividend and RUPS calendar data.
-	// Leave empty to disable IDX corporate-action fetching (returns empty results).
-	RapidAPIKey string
+	// X-RapidAPI-Key per provider: YH Finance quotes and the IDX calendar.
+	// RAPIDAPI_KEY serves both; RAPIDAPI_QUOTE_KEY / RAPIDAPI_IDX_KEY override
+	// it. Leave empty to disable external market data fetching.
+	RapidAPIQuoteKey string
+	RapidAPIIDXKey   string
 }
 
 // Load reads configuration from environment variables with defaults.
@@ -188,7 +190,7 @@ func Load() (*Config, error) {
 			Port:            envString([]string{"PORT"}, "8080"),
 			RateLimitRPS:    envInt([]string{"HTTP_RATE_LIMIT_RPS", "RATE_LIMITER_MAX"}, 0),
 			RateLimitWindow: time.Duration(envInt([]string{"HTTP_RATE_LIMIT_WINDOW_SEC", "RATE_LIMITER_TTL"}, 0)) * time.Second,
-			TrustProxy:      envBool([]string{"HTTP_TRUST_PROXY", "TRUST_PROXY"}, false),
+			TrustProxy:      envBool([]string{"HTTP_TRUST_PROXY", "TRUST_PROXY"}, true),
 			AllowOrigins:    parseOrigins(envString([]string{"HTTP_ALLOW_ORIGINS"}, "*")),
 		},
 		Auth: AuthConfig{
@@ -249,7 +251,8 @@ func Load() (*Config, error) {
 			UseTLS:       envBool([]string{"SMTP_TLS"}, false),
 		},
 		MarketData: MarketDataConfig{
-			RapidAPIKey: envString([]string{"RAPIDAPI_KEY", "RAPIDAPI_IDX_KEY", "RAPIDAPI_QUOTE_KEY"}, ""),
+			RapidAPIQuoteKey: envString([]string{"RAPIDAPI_QUOTE_KEY", "RAPIDAPI_KEY", "RAPIDAPI_IDX_KEY"}, ""),
+			RapidAPIIDXKey:   envString([]string{"RAPIDAPI_IDX_KEY", "RAPIDAPI_KEY", "RAPIDAPI_QUOTE_KEY"}, ""),
 		},
 	}
 

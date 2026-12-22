@@ -66,6 +66,14 @@ func (h *PostReportHandler) ListReportedPosts(c fiber.Ctx) error {
 	return response.SuccessWithMeta(c, "Reported posts fetched successfully", groups, meta)
 }
 
+func (h *PostReportHandler) GetReportStats(c fiber.Ctx) error {
+	stats, err := h.reportService.ReportStats(c.Context())
+	if err != nil {
+		return response.InternalServerError(c, "Failed to fetch report stats", err)
+	}
+	return response.Success(c, "Report stats fetched successfully", stats)
+}
+
 func (h *PostReportHandler) ListPostReports(c fiber.Ctx) error {
 	limit, offset := ParsePaginationParams(c, 20)
 	reports, total, err := h.reportService.ListPostReports(c.Context(), c.Params("id"), c.Query("status"), limit, offset)

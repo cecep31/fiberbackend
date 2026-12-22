@@ -6,6 +6,7 @@ Stateless AI helpers for the post editor. All routes **require** `Authorization:
 
 | Method | Path | Description |
 |--------|------|-------------|
+| GET | `/models` | Models a super admin can pick |
 | POST | `/generate-article` | Generate a draft blog article (SSE) |
 
 ---
@@ -17,7 +18,34 @@ Stateless AI helpers for the post editor. All routes **require** `Authorization:
 | Field | Type |
 |-------|------|
 | `content` | string — the full generated article as HTML (starts with one `<h1>` title) |
-| `model` | string — the OpenRouter model that produced it (`OPENROUTER_DEFAULT_MODEL`) |
+| `model` | string — the OpenRouter model that produced it |
+
+---
+
+## GET `/api/ai/models`
+
+Text-output OpenRouter models for the model picker. The list is cached for 1 hour per instance.
+
+**Success - 200** - `data`:
+
+```json
+{
+  "default_model": "openrouter/free",
+  "models": [
+    {
+      "id": "openai/gpt-4o",
+      "name": "OpenAI: GPT-4o",
+      "context_length": 128000,
+      "pricing": { "prompt": "0.0000025", "completion": "0.00001" },
+      "is_free": false
+    }
+  ]
+}
+```
+
+`context_length` may be `null`. Prices are USD per token, as strings.
+
+**502** `"Failed to fetch AI models"` when OpenRouter fails and no list is cached; **503** when AI is not configured.
 
 ---
 
@@ -35,15 +63,17 @@ Streams an AI-written draft article for the create/edit-post page. The output is
 | `tone` | No | `informative` (default), `professional`, `casual`, `storytelling` |
 | `length` | No | `short` (~400 words), `medium` (default, ~800 words), `long` (~1500 words) |
 | `title` | No | max 200 characters — working title; ignored when blank |
+| `model` | No | max 200 characters — an `id` from `GET /api/ai/models`; blank uses `OPENROUTER_DEFAULT_MODEL` |
 
-There is no `model` or `temperature` field: the configured `OPENROUTER_DEFAULT_MODEL` is always used with temperature `0.7`.
+There is no `temperature` field: it is always `0.7`.
 
 **Response**
 
 - **401** `"User not authenticated"` - no authenticated user.
 - **403** `"Insufficient privileges"` - the user is not a super admin.
-- **400** - body could not be decoded.
+- **400** - body could not be decoded, or `"Invalid model"` (`error`: `"model is not available"`).
 - **422** - validation failed (`errors` lists the fields).
+- **502** `"Failed to fetch AI models"` - the requested model could not be checked.
 - **503** - `{"success":false,"message":"AI article generation is not available","error":"Service Unavailable"}` when AI is not configured (`OPENROUTER_API_KEY` blank or `OPENROUTER_DEFAULT_MODEL` unset).
 - Otherwise **200** - `Content-Type: text/event-stream`. Each frame is `data: <json>\n\n` (no `event:` lines).
 
@@ -57,7 +87,7 @@ SSE event order:
 
 There is no initial event: zero or more `ai_chunk` events, then exactly one of `ai_complete` or `error`. The stream **always** ends with `data: [DONE]`, including after an `error` event. `ai_complete.data.content` is the concatenation of every chunk.
 
-`error` data: the upstream provider's message, or `"OpenRouter returned an empty response"` when the stream produced no content. If the client disconnects mid-stream the upstream request is cancelled. The whole upstream request is bounded by `OPENROUTER_TIMEOUT_SECONDS` (default 90).
+`error` data: `"OpenRouter returned an empty response"` when the stream produced no content, otherwise the generic `"AI generation failed. Please try again later."` (the provider's message is only logged). If the client disconnects mid-stream the upstream request is cancelled. The whole upstream request is bounded by `OPENROUTER_TIMEOUT_SECONDS` (default 90).
 
 Example:
 

@@ -24,11 +24,9 @@ type BookmarkService interface {
 }
 
 type bookmarkService struct {
-	bookmarkRepo BookmarkRepository
+	bookmarkRepo repository.BookmarkRepository
 	postRepo     repository.PostRepository
 }
-
-type BookmarkRepository = repository.BookmarkRepository
 
 func NewBookmarkService(bookmarkRepo repository.BookmarkRepository, postRepo repository.PostRepository) BookmarkService {
 	return &bookmarkService{bookmarkRepo: bookmarkRepo, postRepo: postRepo}
@@ -74,11 +72,19 @@ func (s *bookmarkService) ToggleBookmark(ctx context.Context, postID, userID str
 		Name:     req.Name,
 		Notes:    req.Notes,
 	}
-	if err := s.bookmarkRepo.CreateBookmark(ctx, bookmark); err != nil {
+	err = s.bookmarkRepo.CreateBookmark(ctx, bookmark)
+	if err != nil && !errors.Is(err, apperrors.ErrAlreadyBookmarked) {
 		return nil, err
 	}
+	lostRace := err != nil
 
-	created, err := s.bookmarkRepo.FindBookmarkByID(ctx, bookmark.ID, userID)
+	// Looked up by user and post: after a lost race (a concurrent double-click)
+	// the stored bookmark is the other request's, not ours.
+	created, err := s.bookmarkRepo.FindBookmarkByUserAndPost(ctx, userID, postID)
+	if lostRace && errors.Is(err, apperrors.ErrBookmarkNotFound) {
+		// ...and it has been toggled off again since.
+		return &dto.ToggleBookmarkResponse{Action: "removed"}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

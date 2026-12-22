@@ -45,7 +45,7 @@ Investment portfolio records per user per month/year. **All holdings and holding
 | GET | `/trends` | Multi-year trends |
 | GET | `/compare` | Compare two months |
 | GET | `/monthly` | Monthly series |
-| GET | `/calendar` | Corporate actions calendar (dividend & RUPS) |
+| GET | `/calendar` | Corporate actions calendar (dividend, RUPS & right issue) |
 | POST | `` | Create holding |
 | POST | `/duplicate` | Copy one month to another |
 | POST | `/sync` | Sync prices |
@@ -124,9 +124,11 @@ The two endpoints can be passed in either chronological order. The handler norma
 
 ## GET `/api/holdings/calendar`
 
-Corporate actions calendar (dividend & RUPS events) for all stocks in the IDX exchange, for a single calendar month. Requires a Bearer token. The data is market-wide (not personalized); every authenticated user receives the same calendar.
+Corporate actions calendar (dividend, RUPS and right issue events) for all stocks in the IDX exchange, for a single calendar month. Requires a Bearer token. The data is market-wide (not personalized); every authenticated user receives the same calendar.
 
-Results are persisted in Postgres (`corporate_actions` table). If the requested month already has stored rows, they are served directly from the database. Otherwise the IDX API is queried, the results are upserted into Postgres, and the stored rows are returned. The `cached` field is `true` when the response was served straight from Postgres without calling IDX for this request.
+Results are persisted in Postgres (`corporate_actions` table). If the requested month already has stored dividends or RUPS, they are served directly from the database. Otherwise the IDX API is queried, the results are upserted into Postgres, and the stored rows are returned. The `cached` field is `true` when the response was served straight from Postgres without calling IDX for this request.
+
+Right issues are refreshed separately, at most every 12 hours per process (15 minutes after a failure), and do not affect `cached`.
 
 **Query Parameters**
 
@@ -151,12 +153,12 @@ Each item in `actions` has the following fields:
 |-------|------|-------------|
 | `symbol` | string | Stock ticker symbol (e.g. `BBCA`) |
 | `name` | string | Company name |
-| `type` | string | Event type: `dividend` or `rups` |
-| `date` | string | Ex-date for dividends or meeting date for RUPS (`YYYY-MM-DD`) |
-| `pay_date` | string \| null | Dividend payment date (null for RUPS) |
-| `amount` | number \| null | Gross dividend amount per share (null for RUPS) |
+| `type` | string | Event type: `dividend`, `rups` or `right_issue` |
+| `date` | string | Ex-date for dividends and right issues, or meeting date for RUPS (`YYYY-MM-DD`) |
+| `pay_date` | string \| null | Dividend payment date (absent for RUPS and right issues) |
+| `amount` | number \| null | Gross dividend per share, or right issue exercise price (absent for RUPS) |
 | `currency` | string | Currency code (e.g. `IDR`) |
-| `note` | string | Meeting agenda for RUPS or comments |
+| `note` | string | Meeting details for RUPS; ratio and rights trading period for right issues |
 | `market` | string | Exchange identifier (`IDX`) |
 
 ---

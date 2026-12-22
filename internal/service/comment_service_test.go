@@ -8,6 +8,7 @@ import (
 	apperrors "fiberbackend/internal/apperror"
 	"fiberbackend/internal/dto"
 	"fiberbackend/internal/model"
+	"fiberbackend/internal/repository"
 )
 
 // ---- Inlined Comment Service Mocks --------------------------------------------
@@ -18,6 +19,13 @@ type mockCommentRepo struct {
 	getCommentByIDFn      func(ctx context.Context, id string) (*model.PostComment, error)
 	updateCommentFn       func(ctx context.Context, comment *model.PostComment) error
 	deleteCommentFn       func(ctx context.Context, id string) error
+	setStatusFn           func(ctx context.Context, id, status, moderatorID string) error
+	listByOwnerFn         func(ctx context.Context, ownerID string, filter repository.OwnerCommentFilter, limit, offset int) ([]*model.PostComment, int64, error)
+	countByOwnerFn        func(ctx context.Context, ownerID string, filter repository.OwnerCommentFilter) (*dto.CommentStatusCounts, error)
+	createReportFn        func(ctx context.Context, report *model.CommentReport) error
+	listReportsFn         func(ctx context.Context, commentID string) ([]*model.CommentReport, error)
+	resolveReportsFn      func(ctx context.Context, commentID, status, reviewerID string) (int64, error)
+	summaries             map[string]dto.CommentReportSummary
 }
 
 func (m *mockCommentRepo) CreateComment(ctx context.Context, comment *model.PostComment) error {
@@ -57,11 +65,36 @@ func (m *mockCommentRepo) UpdateComment(ctx context.Context, comment *model.Post
 	}
 	return nil
 }
-func (m *mockCommentRepo) DeleteComment(ctx context.Context, id string) error {
+func (m *mockCommentRepo) DeleteComment(ctx context.Context, id, _ string) error {
 	if m.deleteCommentFn != nil {
 		return m.deleteCommentFn(ctx, id)
 	}
 	return nil
+}
+
+// The moderation methods have no default: an unstubbed call panics, so tests
+// prove that refused requests never reach them.
+
+func (m *mockCommentRepo) SetCommentStatus(ctx context.Context, id, status, moderatorID string) error {
+	return m.setStatusFn(ctx, id, status, moderatorID)
+}
+func (m *mockCommentRepo) ListByPostOwner(ctx context.Context, ownerID string, filter repository.OwnerCommentFilter, limit, offset int) ([]*model.PostComment, int64, error) {
+	return m.listByOwnerFn(ctx, ownerID, filter, limit, offset)
+}
+func (m *mockCommentRepo) CountByPostOwner(ctx context.Context, ownerID string, filter repository.OwnerCommentFilter) (*dto.CommentStatusCounts, error) {
+	return m.countByOwnerFn(ctx, ownerID, filter)
+}
+func (m *mockCommentRepo) CreateReport(ctx context.Context, report *model.CommentReport) error {
+	return m.createReportFn(ctx, report)
+}
+func (m *mockCommentRepo) ListReports(ctx context.Context, commentID string) ([]*model.CommentReport, error) {
+	return m.listReportsFn(ctx, commentID)
+}
+func (m *mockCommentRepo) ResolveReports(ctx context.Context, commentID, status, reviewerID string) (int64, error) {
+	return m.resolveReportsFn(ctx, commentID, status, reviewerID)
+}
+func (m *mockCommentRepo) PendingReportSummaries(ctx context.Context, commentIDs []string) (map[string]dto.CommentReportSummary, error) {
+	return m.summaries, nil
 }
 
 type mockNotificationService struct {
@@ -141,7 +174,7 @@ func TestCreateComment(t *testing.T) {
 				if req.Type != "comment" {
 					t.Errorf("expected notification type comment, got %s", req.Type)
 				}
-				return &dto.NotificationResponse{}, nil
+				return nil, nil
 			},
 		}
 

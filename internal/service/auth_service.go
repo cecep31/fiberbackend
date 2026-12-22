@@ -35,6 +35,7 @@ type AuthService interface {
 	RefreshToken(ctx context.Context, refreshToken, ipAddress, userAgent string) (string, string, *model.User, error)
 	ChangePassword(ctx context.Context, userID, currentPassword, newPassword, ipAddress, userAgent string) error
 	Logout(ctx context.Context, userID, refreshToken string) error
+	LogoutByRefreshToken(ctx context.Context, refreshToken string) (userID string, err error)
 	RevokeUserSessions(ctx context.Context, targetUserID, actorID, ipAddress, userAgent string) (int64, error)
 	RevokeAllSessions(ctx context.Context, actorID, ipAddress, userAgent string) (int64, error)
 	GetProfile(ctx context.Context, userID string) (*model.User, error)
@@ -317,7 +318,12 @@ func (s *authService) ResetPassword(ctx context.Context, token, password, ipAddr
 func (s *authService) RefreshToken(ctx context.Context, refreshToken, ipAddress, userAgent string) (string, string, *model.User, error) {
 	refreshTokenHash := tokenHash(refreshToken)
 	session, err := s.sessionRepo.GetSessionByRefreshToken(ctx, refreshTokenHash)
-	if err != nil || session == nil {
+	if err != nil {
+		// Only an unknown token is ErrInvalidToken. A database failure must
+		// stay distinct, or a web client would lose its session cookie to it.
+		return "", "", nil, err
+	}
+	if session == nil {
 		return "", "", nil, apperrors.ErrInvalidToken
 	}
 
@@ -402,11 +408,11 @@ func (s *authService) issueRotatedToken(
 	if rotateFrom != nil {
 		err = s.sessionRepo.RotateSession(ctx, rotateFrom.ID, next)
 		if errors.Is(err, apperrors.ErrSessionAlreadyRotated) {
-			// A concurrent refresh rotated this row between our read and our
-			// write. With a grace window configured that is the same benign
-			// race handled above, so mint a sibling instead of failing.
-			if s.refreshTokenGrace <= 0 {
-				return "", "", nil, apperrors.ErrInvalidToken
+			// Between our read and our write a concurrent refresh rotated this
+			// row, or a logout/revoke deleted it. Only the former is the benign
+			// race handled above; a revoked session must not come back.
+			if err := s.ensureRotatedWithinGrace(ctx, rotateFrom); err != nil {
+				return "", "", nil, err
 			}
 			err = s.sessionRepo.CreateSession(ctx, next)
 		}
@@ -421,6 +427,26 @@ func (s *authService) issueRotatedToken(
 	s.activityService.LogActivity(ctx, &user.ID, model.ActivityTokenRefresh, model.StatusSuccess, ipAddress, userAgent, nil, nil)
 
 	return accessToken, nextToken, user, nil
+}
+
+// ensureRotatedWithinGrace re-reads a session that could not be rotated and
+// returns ErrInvalidToken unless it still exists, was rotated inside the grace
+// window and its family is still within its absolute lifetime.
+func (s *authService) ensureRotatedWithinGrace(ctx context.Context, session *model.Session) error {
+	if s.refreshTokenGrace <= 0 {
+		return apperrors.ErrInvalidToken
+	}
+	latest, err := s.sessionRepo.GetSessionByRefreshToken(ctx, session.RefreshToken)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if latest == nil || !latest.Rotated() ||
+		now.After(latest.RotatedAt.Add(s.refreshTokenGrace)) ||
+		now.After(latest.AbsoluteExpiresAt) {
+		return apperrors.ErrInvalidToken
+	}
+	return nil
 }
 
 // pruneExpiredSessions drops the user's dead rows. Rotation appends a row per
@@ -482,6 +508,23 @@ func (s *authService) Logout(ctx context.Context, userID, refreshToken string) e
 		return nil //nolint:nilerr // logging out an unknown token is not an error
 	}
 	return s.sessionRepo.DeleteByFamilyID(ctx, session.FamilyID)
+}
+
+// LogoutByRefreshToken is Logout for web sessions, where the refresh token
+// itself (from its HttpOnly cookie) is the credential. It returns the session's
+// user ID, or "" for an unknown token, which is a no-op.
+func (s *authService) LogoutByRefreshToken(ctx context.Context, refreshToken string) (string, error) {
+	session, err := s.sessionRepo.GetSessionByRefreshToken(ctx, tokenHash(refreshToken))
+	if errors.Is(err, apperrors.ErrInvalidToken) || (err == nil && session == nil) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := s.sessionRepo.DeleteByFamilyID(ctx, session.FamilyID); err != nil {
+		return "", err
+	}
+	return session.UserID, nil
 }
 
 // RevokeUserSessions terminates every session belonging to one user and

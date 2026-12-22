@@ -57,7 +57,7 @@ Optional date filters use `startDate` and `endDate` in **`YYYY-MM-DD`** format (
 
 ## GET `/api/tags/stats`
 
-**Success - 200** - `data`: array of `{ "id": number, "name": string, "postCount": number, "totalViews": number, "totalLikes": number }` (ordered by post activity).
+**Success - 200** - `data`: array of `{ "id": number, "name": string, "postCount": number, "totalViews": number, "totalLikes": number, "lastUsedAt": string or null }` (`lastUsedAt` is the publish time of the newest published post with the tag; ordered by post activity).
 
 ## GET `/api/users/stats`
 
@@ -70,5 +70,6 @@ Optional date filters use `startDate` and `endDate` in **`YYYY-MM-DD`** format (
 | `activeUsers` | number |
 | `newUsersToday` | number |
 | `activeUsersThisWeek` | number |
+| `adminUsers` | number (super admins that are not deleted) |
 | `topContributors` | `{ "id", "username", "firstName", "lastName", "postCount", "totalViews", "totalLikes" }[]` |
 | `growthTrend` | `{ "date": "YYYY-MM-DD", "newUsers": number, "cumulativeUsers": number }[]` |

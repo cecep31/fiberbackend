@@ -96,13 +96,14 @@ SSE event order:
 | `type` | `data` |
 |--------|--------|
 | `conversation_created` | `{ conversation_id, user_message }` |
+| `ai_reasoning` | string (reasoning chunk from reasoning models; not stored) |
 | `ai_chunk` | string (text chunk) |
 | `ai_complete` | `ChatMessageResponse` (AI message) |
 | `error` | error message (see below) |
 
-After the first event come zero or more `ai_chunk` events, then exactly one of `ai_complete` or `error`. The stream **always** ends with `data: [DONE]`, including after an `error` event.
+After the first event come zero or more `ai_reasoning` / `ai_chunk` events, then exactly one of `ai_complete` or `error`. The stream **always** ends with `data: [DONE]`, including after an `error` event.
 
-`error` data: the upstream provider's message, `"OpenRouter returned an empty response"`, or `"Failed to save AI response"` when the reply could not be stored (internal error details are logged, never sent). If the client disconnects mid-stream the upstream request is cancelled and no partial reply is saved.
+`error` data: `"OpenRouter returned an empty response"`, `"Failed to save AI response"` when the reply could not be stored, otherwise the generic `"AI generation failed. Please try again later."` (provider and internal error details are logged, never sent). If the client disconnects mid-stream the upstream request is cancelled and no partial reply is saved.
 
 ---
 
@@ -167,6 +168,7 @@ SSE events (same ordering and `[DONE]` rule as `POST /stream`):
 | `type` | `data` |
 |--------|--------|
 | `user_message` | `ChatMessageResponse` |
+| `ai_reasoning` | string |
 | `ai_chunk` | string |
 | `ai_complete` | `ChatMessageResponse` |
 | `error` | generic error message |

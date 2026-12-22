@@ -11,12 +11,13 @@ import (
 	apperrors "fiberbackend/internal/apperror"
 	"fiberbackend/internal/dto"
 	"fiberbackend/internal/model"
+	"fiberbackend/internal/platform/storage"
 	pkgpassword "fiberbackend/pkg/password"
 )
 
 type UserRepository interface {
 	GetByID(ctx context.Context, id string, deletedOnly bool) (*model.User, error)
-	GetUsers(ctx context.Context, offset int, limit int, deletedFilter dto.UserDeletedFilter, orderBy dto.UserListOrder, orderDesc bool) ([]*model.User, int64, error)
+	GetUsers(ctx context.Context, offset int, limit int, filter dto.UserListFilter, orderBy dto.UserListOrder, orderDesc bool) ([]*model.User, int64, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	SoftDeleteByID(ctx context.Context, id string) error
@@ -31,7 +32,7 @@ type UserService interface {
 	GetAdminByID(ctx context.Context, id string, deletedOnly bool) (*dto.UserResponse, error)
 	GetMe(ctx context.Context, id string) (*dto.CurrentUserResponse, error)
 	GetByUsername(ctx context.Context, username string) (*dto.UserResponse, error)
-	GetUsers(ctx context.Context, offset int, limit int, deletedFilter dto.UserDeletedFilter, orderBy dto.UserListOrder, orderDesc bool) ([]*dto.UserResponse, int64, error)
+	GetUsers(ctx context.Context, offset int, limit int, filter dto.UserListFilter, orderBy dto.UserListOrder, orderDesc bool) ([]*dto.UserResponse, int64, error)
 	Delete(ctx context.Context, id string) error
 	Restore(ctx context.Context, id string) (*dto.UserResponse, error)
 	UploadAvatar(ctx context.Context, userID string, file *multipart.FileHeader) (string, error)
@@ -41,7 +42,7 @@ type UserService interface {
 
 type userService struct {
 	userRepo  UserRepository
-	s3storage FileUploader
+	s3storage storage.FileUploader
 }
 
 // maxAvatarImageSize caps profile picture uploads to 5 MB, matching the
@@ -49,7 +50,11 @@ type userService struct {
 const maxAvatarImageSize = 5 * 1024 * 1024
 const avatarUploadPrefix = "users/avatars"
 
-func NewUserService(userRepo UserRepository, s3storage FileUploader) UserService {
+// maxAvatarDimension is the longest side, in pixels, of a stored avatar;
+// avatars render small and 512px covers 2x/3x displays.
+const maxAvatarDimension = 512
+
+func NewUserService(userRepo UserRepository, s3storage storage.FileUploader) UserService {
 	return &userService{userRepo: userRepo, s3storage: s3storage}
 }
 
@@ -85,8 +90,8 @@ func (s *userService) GetByUsername(ctx context.Context, username string) (*dto.
 	return dto.UserToResponse(user), nil
 }
 
-func (s *userService) GetUsers(ctx context.Context, offset int, limit int, deletedFilter dto.UserDeletedFilter, orderBy dto.UserListOrder, orderDesc bool) ([]*dto.UserResponse, int64, error) {
-	users, total, err := s.userRepo.GetUsers(ctx, offset, limit, deletedFilter, orderBy, orderDesc)
+func (s *userService) GetUsers(ctx context.Context, offset int, limit int, filter dto.UserListFilter, orderBy dto.UserListOrder, orderDesc bool) ([]*dto.UserResponse, int64, error) {
+	users, total, err := s.userRepo.GetUsers(ctx, offset, limit, filter, orderBy, orderDesc)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to retrieve users from repository: %w", err)
 	}
@@ -148,12 +153,13 @@ func (s *userService) UploadAvatar(ctx context.Context, userID string, file *mul
 		return "", apperrors.ErrAvatarFileTooLarge
 	}
 
-	contentType, ext, ok := detectAllowedImage(data)
+	contentType, ext, ok := storage.DetectAllowedImage(data)
 	if !ok {
 		return "", apperrors.ErrInvalidFileType
 	}
+	data, contentType, ext = storage.OptimizeImage(data, contentType, ext, maxAvatarDimension)
 
-	objectKey, err := randomImageObjectKey(avatarUploadPrefix, ext)
+	objectKey, err := storage.RandomImageObjectKey(avatarUploadPrefix, ext)
 	if err != nil {
 		return "", err
 	}

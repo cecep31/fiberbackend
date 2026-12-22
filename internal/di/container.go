@@ -100,7 +100,7 @@ func NewContainer(cfg *config.Config) (*Container, error) {
 	userFollowService := service.NewUserFollowService(userFollowRepo, userRepo, notificationService)
 	chatConversationService := service.NewChatConversationService(chatConversationRepo, openRouterClient, cfg)
 	articleGenerationService := service.NewArticleGenerationService(openRouterClient, cfg)
-	rawQuoteClient := market.NewRapidAPIQuoteClient(cfg.MarketData.RapidAPIKey, nil)
+	rawQuoteClient := market.NewRapidAPIQuoteClient(cfg.MarketData.RapidAPIQuoteKey, nil)
 	quoteClient := market.NewCachedQuoteClient(rawQuoteClient, redisCache)
 	holdingService := service.NewHoldingService(holdingRepo, quoteClient, redisCache)
 	exchangeRateService := service.NewExchangeRateService(quoteClient, redisCache)
@@ -113,12 +113,13 @@ func NewContainer(cfg *config.Config) (*Container, error) {
 	guildChannelService := service.NewGuildChannelService(guildChannelRepo, hub)
 
 	// Corporate actions: IDX
-	idxCorporateClient := market.NewRapidAPIIDXClient(cfg.MarketData.RapidAPIKey, nil)
+	idxCorporateClient := market.NewRapidAPIIDXClient(cfg.MarketData.RapidAPIIDXKey, nil)
 	corporateActionService := service.NewCorporateActionService(idxCorporateClient, corporateActionRepo)
 
 	userHandler := handler.NewUserHandler(userService, userFollowService)
 	postHandler := handler.NewPostHandler(postService, postViewService)
 	authHandler := handler.NewAuthHandler(authService, authActivityService, cfg.Frontend)
+	webAuthHandler := handler.NewWebAuthHandler(authService, authActivityService, cfg.Frontend, cfg.Auth.RefreshTokenExpiry)
 	tagHandler := handler.NewTagHandler(tagService)
 	commentHandler := handler.NewCommentHandler(commentService, userService)
 	postViewHandler := handler.NewPostViewHandler(postViewService, userService)
@@ -145,6 +146,7 @@ func NewContainer(cfg *config.Config) (*Container, error) {
 		userHandler,
 		postHandler,
 		authHandler,
+		webAuthHandler,
 		authMiddleware,
 		tagHandler,
 		commentHandler,

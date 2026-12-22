@@ -23,7 +23,10 @@ Public auth endpoints use a fixed-window rate limit per IP. If `VALKEY_URL` is e
 | GET | `/activity-logs/failed-logins` | Bearer + super admin | Global |
 | GET | `/oauth/github` | No | Global |
 | GET | `/oauth/github/callback` | No | Global |
-| POST | `/oauth/exchange` | No | 10 / minute |
+| POST | `/web/login` | Frontend origin | 5 / 5 minutes (shared with `/login`) |
+| POST | `/web/refresh` | Frontend origin + cookie | 30 / minute (shared with `/refresh`) |
+| POST | `/web/logout` | Frontend origin | Global |
+| POST | `/web/oauth/exchange` | Frontend origin | 10 / minute |
 
 ---
 
@@ -457,7 +460,7 @@ If GitHub email is unavailable, the endpoint requests email from `https://api.gi
 
 Default: `{FRONTEND_URL}/auth/callback` (`http://localhost:3000/auth/callback`).
 
-`code` is a one-time exchange code with a 2-minute TTL. The frontend must exchange it with `POST /api/auth/oauth/exchange` to get `access_token` and `refresh_token`. If Valkey/Redis is enabled, the code is stored in cache with atomic get-delete; if cache is disabled, the backend uses an in-memory fallback for local/dev.
+`code` is a one-time exchange code with a 2-minute TTL. The frontend must exchange it with `POST /api/auth/web/oauth/exchange`, which returns the `access_token` and sets the refresh token cookie. If Valkey/Redis is enabled, the code is stored in cache with atomic get-delete; if cache is disabled, the backend uses an in-memory fallback for local/dev.
 
 **Failure flow - 307** Redirect to:
 
@@ -476,9 +479,33 @@ Default: `{FRONTEND_URL}/auth/callback` (`http://localhost:3000/auth/callback`).
 
 ---
 
-## POST `/api/auth/oauth/exchange`
+## Web sessions - `/api/auth/web/*`
 
-Exchange the one-time code from the OAuth callback for application tokens. The code can only be used once and expires in 2 minutes.
+For browsers. The refresh token travels only in an `HttpOnly; SameSite=Strict; Path=/` cookie and is never returned in a body. The cookie is `__Host-refresh_token` (with `Secure`), or plain `refresh_token` when `FRONTEND_URL` starts with `http://` (local development). The JSON routes `/login`, `/refresh` and `/logout` stay for native clients and never read this cookie.
+
+- The `Origin` header must equal the origin of `FRONTEND_URL`; otherwise **403** `"Origin not allowed"`. This check runs before the rate limiter.
+- Call these routes with `credentials: "include"`.
+- Session responses carry `Cache-Control: no-store`.
+
+### POST `/api/auth/web/login`
+
+Same body and errors as `POST /api/auth/login`.
+
+**Success - 200** - `data`: `{ "access_token", "user": { "id", "email", "username" } }`, plus the cookie.
+
+### POST `/api/auth/web/refresh`
+
+No body; the cookie is the credential. **Success - 200** - same `data` as web login, and a rotated cookie.
+
+**401** when the cookie is missing, invalid or expired. An invalid or expired session also clears the cookie; a **500** keeps it, so the client can retry.
+
+### POST `/api/auth/web/logout`
+
+No body and no access token needed. Revokes the session of the cookie and always clears the cookie. **Success - 200**.
+
+### POST `/api/auth/web/oauth/exchange`
+
+Exchange the one-time code from the OAuth callback for a web session. This is the only way to redeem it: there is no JSON `/oauth/exchange` route. The code can only be used once and expires in 2 minutes.
 
 In production, enable `VALKEY_URL` so exchange codes work across backend instances. Without Valkey/Redis, the in-memory fallback is safe only for single-instance/local dev.
 
@@ -504,7 +531,6 @@ In production, enable `VALKEY_URL` so exchange codes work across backend instanc
   "message": "OAuth code exchanged successfully",
   "data": {
     "access_token": "eyJ...",
-    "refresh_token": "pl_...",
     "user": {
       "id": "uuid",
       "email": "user@example.com",
@@ -520,6 +546,7 @@ In production, enable `VALKEY_URL` so exchange codes work across backend instanc
 |------|-----------|
 | 400 | Invalid body |
 | 401 | Invalid, expired, or already-used code |
+| 403 | `Origin` is not the frontend |
 | 422 | Validation failed |
 | 500 | Server error |
 

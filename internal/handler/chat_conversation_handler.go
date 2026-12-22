@@ -10,6 +10,7 @@ import (
 
 	apperrors "fiberbackend/internal/apperror"
 	"fiberbackend/internal/dto"
+	"fiberbackend/internal/platform/openrouter"
 	"fiberbackend/internal/service"
 	"fiberbackend/pkg/applog"
 	"fiberbackend/pkg/response"
@@ -307,21 +308,30 @@ func (h *ChatConversationHandler) respondChatError(c fiber.Ctx, message string, 
 const chatStreamWriteTimeout = 10 * time.Second
 
 // streamChatEvents writes the AI chat SSE stream: the initial event, every
-// `ai_chunk`, then exactly one of `ai_complete` or `error`, and always a final
-// `data: [DONE]`. See streamAIEvents.
-func streamChatEvents(c fiber.Ctx, cancel context.CancelFunc, initialEvent map[string]any, chunks <-chan string, complete <-chan dto.ChatMessageResponse, errCh <-chan error) error {
-	return streamAIEvents(c, cancel, initialEvent, chunks, complete, errCh, "chat stream failed")
+// `ai_reasoning` / `ai_chunk`, then exactly one of `ai_complete` or `error`, and
+// always a final `data: [DONE]`. See streamAIEvents.
+func streamChatEvents(c fiber.Ctx, cancel context.CancelFunc, initialEvent map[string]any, chunks <-chan openrouter.Delta, complete <-chan dto.ChatMessageResponse, errCh <-chan error) error {
+	return streamAIEvents(c, cancel, initialEvent, chunks, chatDeltaEvent, complete, errCh, "chat stream failed")
+}
+
+// chatDeltaEvent renders a model delta: reasoning and answer text are separate
+// event types.
+func chatDeltaEvent(delta openrouter.Delta) map[string]any {
+	if delta.Reasoning != "" {
+		return map[string]any{"type": "ai_reasoning", "data": delta.Reasoning}
+	}
+	return map[string]any{"type": "ai_chunk", "data": delta.Content}
 }
 
 // streamAIEvents writes an AI SSE stream (chat and article generation share
-// the frame format): the optional initial event, every `ai_chunk`, then
+// the frame format): the optional initial event, chunkEvent of every chunk, then
 // exactly one of `ai_complete` (data: the complete value) or `error`, and
 // always a final `data: [DONE]`. cancel is the service ctx's CancelFunc; the
 // writer calls it whenever it ends, so a client disconnect (a failed write or
 // flush) aborts the OpenRouter request, lets the producer goroutines exit and
 // skips saving a partial reply. The fiber ctx must not be used inside the
 // writer.
-func streamAIEvents[T any](c fiber.Ctx, cancel context.CancelFunc, initialEvent map[string]any, chunks <-chan string, complete <-chan T, errCh <-chan error, failureLog string) error {
+func streamAIEvents[C, T any](c fiber.Ctx, cancel context.CancelFunc, initialEvent map[string]any, chunks <-chan C, chunkEvent func(C) map[string]any, complete <-chan T, errCh <-chan error, failureLog string) error {
 	c.Set(fiber.HeaderContentType, "text/event-stream")
 	c.Set(fiber.HeaderCacheControl, "no-cache")
 	c.Set("Connection", "keep-alive")
@@ -349,10 +359,7 @@ func streamAIEvents[T any](c fiber.Ctx, cancel context.CancelFunc, initialEvent 
 		}
 
 		for chunk := range chunks {
-			if err := writeSSE(write, map[string]any{
-				"type": "ai_chunk",
-				"data": chunk,
-			}); err != nil {
+			if err := writeSSE(write, chunkEvent(chunk)); err != nil {
 				return
 			}
 		}
@@ -387,23 +394,20 @@ func writeSSE(write func(string) error, payload any) error {
 	return write("data: " + string(data) + "\n\n")
 }
 
+// msgAIGenerationFailed is what clients see when the AI provider fails. The
+// upstream detail (credit limits, key settings URLs, provider names) is only
+// logged.
+const msgAIGenerationFailed = "AI generation failed. Please try again later."
+
+// streamErrorMessage is the `error` event text for err. Only our own errors
+// are named; anything else gets the generic message. Callers log err.
 func streamErrorMessage(err error) string {
-	if err == nil {
-		return "Failed to generate AI response"
-	}
-	if errors.Is(err, apperrors.ErrChatAIResponseSaveFailed) {
+	switch {
+	case errors.Is(err, apperrors.ErrChatAIResponseSaveFailed):
 		return "Failed to save AI response"
+	case errors.Is(err, apperrors.ErrAIEmptyResponse):
+		return apperrors.ErrAIEmptyResponse.Error()
+	default:
+		return msgAIGenerationFailed
 	}
-	msg := err.Error()
-	if idx := strings.Index(msg, `{"error"`); idx >= 0 {
-		var payload struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal([]byte(msg[idx:]), &payload) == nil && payload.Error.Message != "" {
-			return payload.Error.Message
-		}
-	}
-	return msg
 }

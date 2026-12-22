@@ -21,15 +21,17 @@ var (
 	ErrPostSpamRejected = errors.New("post rejected by anti-spam policy")
 	// ErrContentSpamRejected covers comments and guilds; posts keep their own
 	// error so existing clients matching on it are unaffected.
-	ErrContentSpamRejected = errors.New("content rejected by anti-spam policy")
-	ErrNotAuthor           = errors.New("not author")
-	ErrAlreadyLiked        = errors.New("user has already liked this post")
-	ErrNotLiked            = errors.New("user has not liked this post")
-	ErrCommentNotFound     = errors.New("comment not found")
-	ErrCommentNotOwned     = errors.New("not authorized to modify this comment")
-	ErrPostNotOwned        = errors.New("not authorized to modify this post")
-	ErrInvalidPostID       = errors.New("invalid post ID format")
-	ErrEmptyPostID         = errors.New("post ID cannot be empty")
+	ErrContentSpamRejected     = errors.New("content rejected by anti-spam policy")
+	ErrNotAuthor               = errors.New("not author")
+	ErrAlreadyLiked            = errors.New("user has already liked this post")
+	ErrNotLiked                = errors.New("user has not liked this post")
+	ErrCommentNotFound         = errors.New("comment not found")
+	ErrCommentNotOwned         = errors.New("not authorized to modify this comment")
+	ErrCannotReportOwnComment  = errors.New("cannot report your own comment")
+	ErrCommentNoPendingReports = errors.New("comment has no pending reports")
+	ErrPostNotOwned            = errors.New("not authorized to modify this post")
+	ErrInvalidPostID           = errors.New("invalid post ID format")
+	ErrEmptyPostID             = errors.New("post ID cannot be empty")
 
 	ErrCannotReportOwnPost = errors.New("cannot report your own post")
 	ErrNoPendingReports    = errors.New("post has no pending reports")
@@ -54,6 +56,12 @@ var (
 	// ErrAIArticleGenerationUnavailable means no OpenRouter client, API key or
 	// default model is configured; the handler answers 503.
 	ErrAIArticleGenerationUnavailable = errors.New("AI article generation is not available")
+	// ErrAIModelsFetchFailed is returned when the OpenRouter model list cannot
+	// be fetched and no earlier list is cached; handlers answer 502.
+	ErrAIModelsFetchFailed = errors.New("failed to fetch AI models")
+	// ErrAIModelNotAvailable is the 400 reason for a requested model that is
+	// not in the model list.
+	ErrAIModelNotAvailable = errors.New("model is not available")
 	// ErrAIEmptyResponse means the upstream stream ended without any content.
 	// Its text is sent verbatim as the SSE `error` data.
 	ErrAIEmptyResponse = errors.New("OpenRouter returned an empty response")
@@ -76,6 +84,7 @@ var (
 	ErrHoldingRangeTooLarge   = errors.New("requested month/year range is too large")
 	ErrHoldingInvalidDecimal  = errors.New("invalid decimal value")
 	ErrBookmarkNotFound       = errors.New("bookmark not found")
+	ErrAlreadyBookmarked      = errors.New("post is already bookmarked")
 	ErrBookmarkFolderNotFound = errors.New("bookmark folder not found")
 	ErrNotificationNotFound   = errors.New("notification not found")
 

@@ -3,25 +3,18 @@ package service
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"fmt"
 	"io"
 	"mime/multipart"
-	"net/http"
 	"strconv"
 	"strings"
 
 	apperrors "fiberbackend/internal/apperror"
 	"fiberbackend/internal/dto"
 	"fiberbackend/internal/model"
+	"fiberbackend/internal/platform/storage"
 	"fiberbackend/internal/repository"
 	"fiberbackend/pkg/antispam"
 )
-
-type FileUploader interface {
-	Save(ctx context.Context, path string, file io.Reader, contentType string) error
-}
 
 type CacheStore interface {
 	BuildKey(parts ...string) string
@@ -37,7 +30,7 @@ type PostService interface {
 	GetPostsTrending(ctx context.Context, limit int) ([]*dto.PostResponse, error)
 	GetPostByID(ctx context.Context, id string) (*dto.PostResponse, error)
 	GetPostBySlugAndUsername(ctx context.Context, slug string, username string) (*dto.PostResponse, error)
-	GetPostsByCreatedBy(ctx context.Context, createdBy string, offset int, limit int, search string, published *bool) ([]*dto.PostResponse, int64, error)
+	GetPostsByCreatedBy(ctx context.Context, createdBy string, offset int, limit int, search string, published, hidden *bool) ([]*dto.PostResponse, int64, error)
 	GetPostsByTag(ctx context.Context, tag string, limit int, offset int, sortBy string, sortOrder string) ([]*dto.PostResponse, int64, error)
 	GetPostsForYou(ctx context.Context, userID string, offset int, limit int) ([]*dto.PostResponse, int64, error)
 	DeletePostByID(ctx context.Context, id string) error
@@ -53,7 +46,7 @@ type PostService interface {
 type postService struct {
 	postRepo   repository.PostRepository
 	tagService TagService
-	s3storage  FileUploader
+	s3storage  storage.FileUploader
 	cache      CacheStore
 }
 
@@ -64,7 +57,11 @@ type trendingPostsCacheEntry struct {
 const maxPostImageSize = 1 * 1024 * 1024
 const imageUploadPrefix = "posts/images"
 
-func NewPostService(postRepo repository.PostRepository, tagService TagService, storageclient FileUploader, redisCache CacheStore) PostService {
+// maxPostImageDimension is the longest side, in pixels, of a stored post
+// image; larger uploads are downscaled and re-encoded as WebP.
+const maxPostImageDimension = 1600
+
+func NewPostService(postRepo repository.PostRepository, tagService TagService, storageclient storage.FileUploader, redisCache CacheStore) PostService {
 	return &postService{postRepo: postRepo, tagService: tagService, s3storage: storageclient, cache: redisCache}
 }
 
@@ -380,7 +377,7 @@ func (s *postService) GetPostsTrending(ctx context.Context, limit int) ([]*dto.P
 	return postsResponse, nil
 }
 
-func (s *postService) GetPostsByCreatedBy(ctx context.Context, createdBy string, offset int, limit int, search string, published *bool) ([]*dto.PostResponse, int64, error) {
+func (s *postService) GetPostsByCreatedBy(ctx context.Context, createdBy string, offset int, limit int, search string, published, hidden *bool) ([]*dto.PostResponse, int64, error) {
 	if limit < 0 {
 		limit = 0
 	}
@@ -391,7 +388,7 @@ func (s *postService) GetPostsByCreatedBy(ctx context.Context, createdBy string,
 		return []*dto.PostResponse{}, 0, nil
 	}
 
-	posts, total, err := s.postRepo.GetPostsByCreatedBy(ctx, createdBy, offset, limit, search, published)
+	posts, total, err := s.postRepo.GetPostsByCreatedBy(ctx, createdBy, offset, limit, search, published, hidden)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -508,12 +505,13 @@ func (s *postService) UploadImagePosts(ctx context.Context, file *multipart.File
 		return "", apperrors.ErrFileTooLarge
 	}
 
-	contentType, ext, ok := detectAllowedImage(data)
+	contentType, ext, ok := storage.DetectAllowedImage(data)
 	if !ok {
 		return "", apperrors.ErrInvalidFileType
 	}
+	data, contentType, ext = storage.OptimizeImage(data, contentType, ext, maxPostImageDimension)
 
-	objectKey, err := randomImageObjectKey(imageUploadPrefix, ext)
+	objectKey, err := storage.RandomImageObjectKey(imageUploadPrefix, ext)
 	if err != nil {
 		return "", err
 	}
@@ -527,32 +525,6 @@ func (s *postService) UploadImagePosts(ctx context.Context, file *multipart.File
 
 func (s *postService) findOrCreateTagByName(ctx context.Context, tagName string) (*model.Tag, error) {
 	return s.tagService.FindOrCreateByName(ctx, tagName)
-}
-
-func detectAllowedImage(data []byte) (contentType string, ext string, ok bool) {
-	contentType = http.DetectContentType(data)
-	switch contentType {
-	case "image/jpeg":
-		return contentType, ".jpg", true
-	case "image/png":
-		return contentType, ".png", true
-	case "image/webp":
-		return contentType, ".webp", true
-	case "image/gif":
-		return contentType, ".gif", true
-	default:
-		return "", "", false
-	}
-}
-
-// randomImageObjectKey generates a random object key under the given storage
-// prefix (e.g. "posts/images" or "users/avatars").
-func randomImageObjectKey(prefix, ext string) (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s/%s%s", prefix, hex.EncodeToString(b), ext), nil
 }
 
 func (s *postService) GetPostsForSitemap(ctx context.Context, limit int) ([]*dto.SitemapPost, error) {
